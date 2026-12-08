@@ -124,8 +124,50 @@ Cấu hình được chọn: **`threshold = 0.1`, `eps = 0.4`**. Seed 5–9 ch�
 
 ## Bonus (nếu làm)
 
-Không làm.
+**Bonus A: Depth Anything V2 trên ảnh MuJoCo và ảnh TUM.** CPU, torch 2.15.0+cpu, transformers 5.27.0. Các lệnh và file kết quả:
+
+```bash
+python run_all.py depth --predictor hf --out results/depth_hf.json
+python run_all.py depth --predictor hf --metric --model depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf --out results/depth_hf_metric.json
+python run_all.py tum --predictor hf          # results/tum_hf.csv, results/tum_hf.json
+```
+
+**A1. Ảnh MuJoCo seed 0 (320 × 240, 69 870 pixel), so với predictor giả lập.**
+
+| predictor | align | AbsRel | RMSE (m) | δ1 | scale |
+|---|---|---|---|---|---|
+| giả lập `relative` | lsq_disparity | 0.0397 | 0.2804 | 1.0000 | 0.3297 |
+| DA-V2 Small (relative) | none | 1.0694 | 13.0733 | 0.0416 | 1.0000 |
+| DA-V2 Small (relative) | median | 2.3099 | 34.4841 | 0.2754 | 5.4283 |
+| DA-V2 Small (relative) | lsq_depth | 0.7322 | 2.7266 | 0.2227 | ≈ 0 |
+| DA-V2 Small (relative) | **lsq_disparity** | **0.0661** | **0.4379** | **0.9979** | 0.0881 |
+| giả lập `noisy` | none / median | 0.2000 / 0.0419 | 1.1610 / 0.2994 | 0.4993 / 1.0000 | 1.0 / 1.2671 |
+| DA-V2 Metric-Indoor Small | **none** | **0.2489** | **1.0621** | **0.4346** | 1.0000 |
+| DA-V2 Metric-Indoor Small | median | 0.1267 | 1.1110 | 0.7056 | 0.7532 |
+| DA-V2 Metric-Indoor Small | lsq_depth | 0.1394 | 0.6602 | 0.8833 | 1.0012 |
+| DA-V2 Metric-Indoor Small | lsq_disparity | 0.1625 | 1.2787 | 0.6777 | 1.0978 |
+
+Sai số XYZ sau căn chỉnh (`xyz_after_lsq`): relative (căn trên disparity) median 0.2911 m / p95 **0.9946 m**; Metric-Indoor (căn trên depth) median 0.6137 m / p95 **1.1020 m**. So với giả lập: 0.6856 m (`relative`) và 0.6909 m (`noisy`). Thời gian suy luận một ảnh trên CPU: 18.95 s (relative) và 16.03 s (metric), gồm cả lúc nạp mô hình.
+
+**Giải thích khác biệt.**
+- **Mô hình relative chỉ dùng được khi căn trên disparity.** Đầu ra là inverse depth đúng tới một phép affine, giống predictor giả lập `relative`. Vì vậy `none` vô nghĩa (AbsRel 1.07), `median` còn tệ hơn (2.31) vì nghịch đảo của một giá trị affine có offset làm méo cả dải depth, và `lsq_depth` suy biến (s ≈ 0: đường thẳng tốt nhất trên depth gần như là hằng số). Chỉ `lsq_disparity` cho AbsRel 0.0661 và δ1 0.998, khớp với lý thuyết ở câu 2 và với số mẫu trong README (0.061).
+- **Mô hình thật kém hơn giả lập** (0.0661 so với 0.0397, p95 0.99 m so với 0.69 m). Lỗi của mô hình thật **không phải nhiễu độc lập từng pixel** mà có cấu trúc: mép vật bị mờ (depth trộn tiền cảnh và hậu cảnh), và cảnh render màu phẳng, không kết cấu, nằm ngoài phân phối huấn luyện. Lỗi có cấu trúc này dồn vào đuôi p95. README cũng lưu ý đây không phải phép đánh giá công bằng cho mô hình.
+- **Mô hình metric có thang đo tuyệt đối nhưng lệch.** Hàng `none` (AbsRel 0.2489, RMSE 1.06 m) là số dùng được khi chạy thật mà không cần GT. Mức này tương đương predictor `noisy` lệch ×0.8 (0.2000), nhưng hướng lệch ngược lại: median scale 0.7532 cho thấy mô hình **đoán xa hơn thực tế khoảng 33 %**, có thể do kích thước phòng và vật trong cảnh tổng hợp khác với dữ liệu trong nhà mà nó học. Căn trên depth giúp cải thiện (AbsRel 0.1394, δ1 0.883). Căn trên disparity lại làm tệ hơn (0.1625), vì đầu ra metric không có dạng affine trên inverse depth. Như vậy mỗi loại mô hình phải được căn theo đúng không gian của nó.
+- Kể cả sau khi căn bằng GT, mô hình metric vẫn kém relative (AbsRel 0.139 so với 0.066, δ1 0.88 so với 0.998). Lý do: một phép affine trên depth không sửa được lỗi phụ thuộc khoảng cách của nó. Với robot có LiDAR thưa, phương án tốt hơn là **mô hình relative căn trên disparity bằng điểm LiDAR** (câu 2b). Mô hình metric chỉ nên dùng khi không có cảm biến đo khoảng cách nào, và khi đó phải chấp nhận RMSE khoảng 1 m.
+
+**A2. TUM thật: Depth Anything (relative) căn scale/shift chỉ bằng 1 / 5 / 10 % điểm depth thật** (8 khung, chấm trên pixel không dùng làm đầu vào).
+
+| TUM | 1 % | 5 % | 10 % |
+|---|---|---|---|
+| nearest: AbsRel / RMSE / xyz_p95 | 0.0281 / 0.1455 / 0.1416 | 0.0126 / 0.0917 / 0.0537 | 0.0088 / 0.0718 / 0.0329 |
+| linear: AbsRel / RMSE / xyz_p95 | 0.0302 / 0.1268 / 0.2621 | 0.0146 / 0.0811 / 0.1179 | 0.0102 / 0.0639 / 0.0718 |
+| hf_sparse_aligned: AbsRel / RMSE / xyz_p95 | 0.0399 / 0.1328 / 0.2806 | 0.0399 / 0.1336 / 0.2826 | 0.0399 / 0.1346 / 0.2868 |
+
+**Nhận xét.**
+- **Mô hình gần như không đổi theo mật độ điểm** (AbsRel khoảng 0.0399 ở cả 3 mức). Phép căn chỉ ước 2 tham số `s, t`, nên 1 % điểm (vài trăm điểm mỗi ảnh nửa độ phân giải) đã đủ. Sai số còn lại là lỗi cấu trúc của chính mô hình, thêm điểm neo không sửa được. Ngược lại, nội suy cải thiện mạnh khi có nhiều điểm hơn, vì nó dùng trực tiếp giá trị đo.
+- Ở 1 %, mô hình có RMSE (0.1328) tốt hơn `nearest` (0.1455) và δ1 cao nhất (0.984 so với 0.979 / 0.973), nhờ hình dạng cảnh từ ảnh RGB lấp được vùng trống giữa các điểm thưa. Nhưng `xyz_p95` (0.28 m) kém cả hai cách nội suy. Từ 5 % trở lên, nội suy thuần thắng ở mọi chỉ số.
+- **Kết luận cho robot:** Depth Anything căn bằng điểm thưa chỉ có ích khi depth **cực thưa** (≤ 1 %, ví dụ LiDAR vài tia hoặc vùng ngoài tầm cảm biến). Khi có cảm biến depth tương đối dày (Kinect, ≥ 5 %), nội suy `nearest` vừa chính xác hơn (p95 0.054 m so với 0.283 m ở mức 5 %), vừa nhanh hơn rất nhiều so với khoảng 16–19 s/ảnh trên CPU. Hướng tốt hơn là dùng mô hình để nội suy có nhận biết cạnh, tức giữ giá trị đo tại điểm có đo và chỉ dùng mô hình để lấp phần trống, thay vì thay toàn bộ ảnh bằng đầu ra mô hình.
 
 ## Dùng AI
 
-Dùng Claude Code để hỗ trợ cài đặt các TODO 1–9 theo đặc tả trong README và docstring, chạy test, chạy `run_all.py` và soạn bản nháp báo cáo từ số trong `results.json` / `results/*.csv`. Tiêu chí chọn cấu hình LiDAR (ràng buộc `low_obstacle_points_lost ≤ 0.25` trên seed 0–4) và các số trong báo cáo đã được đối chiếu với file kết quả.
+Dùng Claude Code để hỗ trợ cài đặt các TODO 1–9 theo đặc tả trong README và docstring, chạy test, chạy `run_all.py` (gồm cả Bonus A với Depth Anything V2) và soạn bản nháp báo cáo từ số trong `results.json` / `results/*.csv`. Tiêu chí chọn cấu hình LiDAR (ràng buộc `low_obstacle_points_lost ≤ 0.25` trên seed 0–4) và các số trong báo cáo đã được đối chiếu với file kết quả.
