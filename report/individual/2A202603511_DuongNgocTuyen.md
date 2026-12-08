@@ -1,6 +1,6 @@
 # Báo cáo Day 22 · Nhánh Robot · Nhận thức 3D
 
-Họ tên: Duong Ngoc Tuyen  ·  MSSV: 2A202603511  ·  Ngày: 08/12/2026
+Họ tên: Dương Ngọc Tuyên  ·  MSSV: 2A202603511  ·  Ngày: 08/12/2026
 
 Số liệu lấy từ `src/robot/results.json`, `src/robot/results/*.csv` và `src/robot/results/ground_choice.json` (sinh bằng `python run_all.py all` và `python run_all.py ground --seeds 5 6 7 8 9 --threshold 0.1 --eps 0.4 --out results/ground_choice.json`). Phần depth chấm trên seed 0 (69 870 pixel hợp lệ, sai số round-trip backproject → project = 0 m).
 
